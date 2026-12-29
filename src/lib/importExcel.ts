@@ -268,27 +268,88 @@ export interface ImportPlan {
   skippedDuplicates: number;
 }
 
+/** הערה שמסמנת זכייה שהוזנה ידנית לפני שהכסף נמשך בפועל מהקבוצה. */
+export const PENDING_PAYOUT_NOTE = "הוזן ידנית - טרם נמשך";
+const PENDING_PAYOUT_WINDOW_MS = 30 * 86_400_000;
+
+/** שורה קיימת במסד שהוזנה מצילומי מסך — התאריך שלה מדויק לדקה, בלי שניות. */
+export interface ManualRow {
+  playerName: string;
+  phone: string | null;
+  type: TxType | string;
+  rawAmount: number;
+  occurredAt: Date;
+  notes: string | null;
+}
+
+/** האם טקסט התאריך המקורי הגיע בלי שניות (יצוא אמיתי תמיד כולל שניות). */
+export function isMinutePrecision(rawDateText: string | null): boolean {
+  return rawDateText !== null && /^\S+[ T]\d{1,2}:\d{2}$/.test(rawDateText.trim());
+}
+
+type MatchableRow = Pick<ManualRow, "playerName" | "type" | "rawAmount" | "occurredAt">;
+
+// בלי טלפון: בשורות redeem הוא אינו מזהה את השחקן (ראו normalizePlayerName)
+const sameTransaction = (a: MatchableRow, b: MatchableRow) =>
+  a.type === b.type &&
+  a.rawAmount === b.rawAmount &&
+  normalizeName(a.playerName) === normalizeName(b.playerName);
+
+/**
+ * השורות מהקובץ שהן אותה עסקה כמו שורה שהוזנה ידנית. ההתאמה היא אחת־לאחת
+ * ולפי סדר הזמן, כך ששתי עסקאות אמיתיות לא נבלעות בשורה ידנית אחת.
+ */
+function matchManualRows(rows: ParsedRow[], manualRows: ManualRow[]): Set<ParsedRow> {
+  const matched = new Set<ParsedRow>();
+  const free = new Set(manualRows);
+  const byTime = [...rows].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+
+  const matchBy = (isMatch: (row: ParsedRow, manual: ManualRow) => boolean) => {
+    for (const row of byTime) {
+      if (matched.has(row)) continue;
+      for (const manual of free) {
+        if (!sameTransaction(row, manual) || !isMatch(row, manual)) continue;
+        matched.add(row);
+        free.delete(manual);
+        break;
+      }
+    }
+  };
+
+  const minute = (d: Date) => Math.floor(d.getTime() / 60_000);
+  matchBy((row, manual) => minute(row.occurredAt) === minute(manual.occurredAt));
+  // זכייה שהוזנה מראש: המשיכה האמיתית מגיעה מאוחר יותר, באותו סכום
+  matchBy((row, manual) => {
+    const delay = row.occurredAt.getTime() - manual.occurredAt.getTime();
+    return manual.notes === PENDING_PAYOUT_NOTE && delay >= 0 && delay <= PENDING_PAYOUT_WINDOW_MS;
+  });
+  return matched;
+}
+
 /**
  * תכנון ייבוא מול מפתחות-זהות קיימים: שורה שזהותה כבר קיימת (או חוזרת בתוך
  * הקובץ) מדולגת — לעולם לא מתעדכנת ולא נמחקת. הזיהוי הוא לפי `identityKey`
  * (ללא ההערות), כך שאותה עסקה ביצוא חוזר עם הערה שונה לא נכנסת פעמיים.
+ * `manualRows` — שורות קיימות שהוזנו מצילומי מסך, שאין להן זהות מדויקת לשנייה.
  */
 export function planImport(
   rows: ParsedRow[],
-  existingIdentityKeys: Set<string>
+  existingIdentityKeys: Set<string>,
+  manualRows: ManualRow[] = []
 ): ImportPlan {
-  const toInsert: ParsedRow[] = [];
+  const candidates: ParsedRow[] = [];
   const seen = new Set(existingIdentityKeys);
-  let skippedDuplicates = 0;
 
   for (const row of rows) {
-    if (seen.has(row.identityKey)) {
-      skippedDuplicates++;
-      continue;
-    }
+    if (seen.has(row.identityKey)) continue;
     seen.add(row.identityKey);
-    toInsert.push(row);
+    candidates.push(row);
   }
 
-  return { toInsert, skippedDuplicates };
+  // שורה ידנית שכבר זוהתה במדויק בקובץ "נוצלה" — אסור שתבלע עוד עסקה מאותה דקה
+  const keysInFile = new Set(rows.map((row) => row.identityKey));
+  const unmatchedManual = manualRows.filter((m) => !keysInFile.has(buildIdentityKey(m)));
+  const alreadyEntered = matchManualRows(candidates, unmatchedManual);
+  const toInsert = candidates.filter((row) => !alreadyEntered.has(row));
+  return { toInsert, skippedDuplicates: rows.length - toInsert.length };
 }

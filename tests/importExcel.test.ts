@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
 import {
+  buildIdentityKey,
   buildRowHash,
   parseWorkbook,
   planImport,
   parseExcelDate,
   parseAmount,
   resolveType,
+  isMinutePrecision,
+  PENDING_PAYOUT_NOTE,
+  type ManualRow,
 } from "@/lib/importExcel";
 
 function makeWorkbookBuffer(
@@ -164,5 +168,101 @@ describe("ייבוא Excel", () => {
     expect(resolveType(null, 25)).toBe("payment");
     expect(resolveType(null, -100)).toBe("redeem");
     expect(resolveType(null, 0)).toBe("unknown");
+  });
+});
+
+describe("שורות שהוזנו מצילומי מסך (בלי שניות)", () => {
+  const manual = (
+    playerName: string,
+    rawAmount: number,
+    iso: string,
+    notes: string | null = null
+  ): ManualRow => ({
+    playerName,
+    phone: null,
+    type: rawAmount > 0 ? "payment" : "redeem",
+    rawAmount,
+    occurredAt: new Date(`${iso}Z`),
+    notes,
+  });
+  const plan = (rows: [string, number, string][], manualRows: ManualRow[]) => {
+    const parsed = parseWorkbook(
+      makeWorkbookBuffer(
+        rows.map(([שם, סכום, תאריך]) => ({ שם, סוג: סכום > 0 ? "payment" : "redeem", סכום, תאריך }))
+      )
+    );
+    const existingKeys = new Set(manualRows.map((m) => buildIdentityKey(m)));
+    const { toInsert, skippedDuplicates } = planImport(parsed.rows, existingKeys, manualRows);
+    return { inserted: toInsert.map((r) => r.rawDateText), skippedDuplicates };
+  };
+
+  it("מזהה תאריך בלי שניות", () => {
+    expect(isMinutePrecision("2026-12-08 22:46")).toBe(true);
+    expect(isMinutePrecision("2026-12-08 22:46:12")).toBe(false);
+    expect(isMinutePrecision("2026-12-08")).toBe(false);
+    expect(isMinutePrecision(null)).toBe(false);
+  });
+
+  it("יצוא אמיתי עם שניות מזוהה כאותה עסקה, דקה סמוכה או סכום אחר לא", () => {
+    const result = plan(
+      [
+        ["דני כהן", 25, "2026-12-08 22:46:59"],
+        ["דני כהן", 25, "2026-12-08 22:47:00"],
+        ["דני כהן", 30, "2026-12-08 22:46:10"],
+        ["יוסי לוי", 25, "2026-12-08 22:46:10"],
+      ],
+      [manual("דני כהן", 25, "2026-12-08T22:46:00")]
+    );
+    expect(result.skippedDuplicates).toBe(1);
+    expect(result.inserted).toEqual([
+      "2026-12-08 22:47:00",
+      "2026-12-08 22:46:10",
+      "2026-12-08 22:46:10",
+    ]);
+  });
+
+  it("ההתאמה אחת־לאחת: שתי עסקאות באותה דקה מול שורה ידנית אחת — אחת נכנסת", () => {
+    const result = plan(
+      [
+        ["דני כהן", 25, "2026-12-08 22:46:40"],
+        ["דני כהן", 25, "2026-12-08 22:46:10"],
+      ],
+      [manual("דני כהן", 25, "2026-12-08T22:46:00")]
+    );
+    expect(result.inserted).toEqual(["2026-12-08 22:46:40"]);
+  });
+
+  it("שורה ידנית שזוהתה במדויק (שנייה 00) לא בולעת עסקה נוספת מאותה דקה", () => {
+    const result = plan(
+      [
+        ["דני כהן", 25, "2026-12-08 22:46:00"],
+        ["דני כהן", 25, "2026-12-08 22:46:40"],
+      ],
+      [manual("דני כהן", 25, "2026-12-08T22:46:00")]
+    );
+    expect(result.inserted).toEqual(["2026-12-08 22:46:40"]);
+  });
+
+  it("זכייה שהוזנה מראש בולעת את המשיכה הראשונה באותו סכום, תוך 30 יום", () => {
+    const pending = [manual("דני כהן", -100, "2026-12-27T03:00:00", PENDING_PAYOUT_NOTE)];
+    expect(
+      plan(
+        [
+          ["דני כהן", -100, "2027-01-09 22:10:05"],
+          ["דני כהן", -100, "2026-12-30 21:40:05"],
+          ["דני כהן", -100, "2026-12-20 21:40:05"],
+        ],
+        pending
+      ).inserted
+    ).toEqual(["2027-01-09 22:10:05", "2026-12-20 21:40:05"]);
+    expect(plan([["דני כהן", -100, "2027-02-15 21:40:05"]], pending).skippedDuplicates).toBe(0);
+  });
+
+  it("שורה ידנית רגילה לא בולעת עסקה מאוחרת", () => {
+    const result = plan(
+      [["דני כהן", -100, "2026-12-30 21:40:05"]],
+      [manual("דני כהן", -100, "2026-12-27T03:00:00")]
+    );
+    expect(result.inserted).toHaveLength(1);
   });
 });

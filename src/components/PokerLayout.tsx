@@ -16,21 +16,31 @@ export default function PokerLayout({
           <span className="text-red-400">♦</span>
           <span className="text-poker-cream">♣</span>
         </div>
-        {active === "/import" ? (
-          <Link
-            href="/dashboard"
-            className="rounded-full border border-poker-gold/60 bg-black/20 px-4 py-2 text-sm font-extrabold text-poker-cream transition hover:bg-poker-gold/20"
-          >
-            → חזרה לדשבורד
-          </Link>
-        ) : (
-          <Link
-            href="/import"
-            className="rounded-full bg-poker-gold px-4 py-2 text-sm font-extrabold text-poker-text shadow transition hover:brightness-110"
-          >
-            ⬆ ייבוא קובץ Excel
-          </Link>
-        )}
+        <div className="flex items-center gap-2">
+          {active === "/import" || active === "/trends" ? (
+            <Link
+              href="/dashboard"
+              className="rounded-full border border-poker-gold/60 bg-black/20 px-4 py-2 text-sm font-extrabold text-poker-cream transition hover:bg-poker-gold/20"
+            >
+              → חזרה לדשבורד
+            </Link>
+          ) : (
+            <>
+              <Link
+                href="/trends"
+                className="whitespace-nowrap rounded-full border border-poker-gold/60 bg-black/20 px-4 py-2 text-sm font-extrabold text-poker-cream transition hover:bg-poker-gold/20"
+              >
+                📈 גרפים
+              </Link>
+              <Link
+                href="/import"
+                className="whitespace-nowrap rounded-full bg-poker-gold px-4 py-2 text-sm font-extrabold text-poker-text shadow transition hover:brightness-110"
+              >
+                ⬆ ייבוא קובץ Excel
+              </Link>
+            </>
+          )}
+        </div>
       </nav>
       {children}
       <footer className="mt-10 pb-4 text-center text-xs text-poker-cream/50">
