@@ -275,6 +275,7 @@ const PENDING_PAYOUT_WINDOW_MS = 30 * 86_400_000;
 /** שורה קיימת במסד שהוזנה מצילומי מסך — התאריך שלה מדויק לדקה, בלי שניות. */
 export interface ManualRow {
   playerName: string;
+  phone: string | null;
   type: TxType | string;
   rawAmount: number;
   occurredAt: Date;
@@ -345,7 +346,10 @@ export function planImport(
     candidates.push(row);
   }
 
-  const alreadyEntered = matchManualRows(candidates, manualRows);
+  // שורה ידנית שכבר זוהתה במדויק בקובץ "נוצלה" — אסור שתבלע עוד עסקה מאותה דקה
+  const keysInFile = new Set(rows.map((row) => row.identityKey));
+  const unmatchedManual = manualRows.filter((m) => !keysInFile.has(buildIdentityKey(m)));
+  const alreadyEntered = matchManualRows(candidates, unmatchedManual);
   const toInsert = candidates.filter((row) => !alreadyEntered.has(row));
   return { toInsert, skippedDuplicates: rows.length - toInsert.length };
 }

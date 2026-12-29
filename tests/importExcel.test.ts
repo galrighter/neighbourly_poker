@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
 import {
+  buildIdentityKey,
   buildRowHash,
   parseWorkbook,
   planImport,
@@ -178,6 +179,7 @@ describe("שורות שהוזנו מצילומי מסך (בלי שניות)", ()
     notes: string | null = null
   ): ManualRow => ({
     playerName,
+    phone: null,
     type: rawAmount > 0 ? "payment" : "redeem",
     rawAmount,
     occurredAt: new Date(`${iso}Z`),
@@ -189,7 +191,8 @@ describe("שורות שהוזנו מצילומי מסך (בלי שניות)", ()
         rows.map(([שם, סכום, תאריך]) => ({ שם, סוג: סכום > 0 ? "payment" : "redeem", סכום, תאריך }))
       )
     );
-    const { toInsert, skippedDuplicates } = planImport(parsed.rows, new Set(), manualRows);
+    const existingKeys = new Set(manualRows.map((m) => buildIdentityKey(m)));
+    const { toInsert, skippedDuplicates } = planImport(parsed.rows, existingKeys, manualRows);
     return { inserted: toInsert.map((r) => r.rawDateText), skippedDuplicates };
   };
 
@@ -223,6 +226,17 @@ describe("שורות שהוזנו מצילומי מסך (בלי שניות)", ()
       [
         ["דני כהן", 25, "2026-12-08 22:46:40"],
         ["דני כהן", 25, "2026-12-08 22:46:10"],
+      ],
+      [manual("דני כהן", 25, "2026-12-08T22:46:00")]
+    );
+    expect(result.inserted).toEqual(["2026-12-08 22:46:40"]);
+  });
+
+  it("שורה ידנית שזוהתה במדויק (שנייה 00) לא בולעת עסקה נוספת מאותה דקה", () => {
+    const result = plan(
+      [
+        ["דני כהן", 25, "2026-12-08 22:46:00"],
+        ["דני כהן", 25, "2026-12-08 22:46:40"],
       ],
       [manual("דני כהן", 25, "2026-12-08T22:46:00")]
     );

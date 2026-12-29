@@ -97,10 +97,9 @@ export default function PlayerTrends({ data }: { data: PlayerGameResults }) {
 
   const selected = slots.flatMap((key, i) => (key ? [{ key, color: SERIES_COLORS[i] }] : []));
   const isFull = selected.length === SERIES_COLORS.length;
-  const selectedKeys = selected.map((s) => s.key).join("|");
   const points = useMemo(
-    () => buildCumulativeSeries(data, selectedKeys ? selectedKeys.split("|") : [], interval),
-    [data, selectedKeys, interval]
+    () => buildCumulativeSeries(data, slots.filter((key) => key !== null), interval),
+    [data, slots, interval]
   );
 
   const toggle = (key: string) => {
