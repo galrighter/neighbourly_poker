@@ -1,5 +1,10 @@
 import { prisma } from "./prisma";
-import { parseWorkbook, planImport, buildIdentityKey } from "./importExcel";
+import {
+  parseWorkbook,
+  planImport,
+  buildIdentityKey,
+  isMinutePrecision,
+} from "./importExcel";
 import { applyCorrections, SEED_CORRECTIONS, type CorrectionRule } from "./corrections";
 
 export interface ImportSummary {
@@ -59,11 +64,14 @@ export async function importExcelBuffer(
       type: true,
       rawAmount: true,
       occurredAt: true,
+      rawDateText: true,
+      notes: true,
     },
   });
   const existingIdentityKeys = new Set(existing.map((e) => buildIdentityKey(e)));
+  const manualRows = existing.filter((e) => isMinutePrecision(e.rawDateText));
 
-  const plan = planImport(parsed.rows, existingIdentityKeys);
+  const plan = planImport(parsed.rows, existingIdentityKeys, manualRows);
 
   let correctionRows = 0;
   const rowsToCreate = plan.toInsert.map((row) => {
